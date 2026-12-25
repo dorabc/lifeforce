@@ -89,6 +89,10 @@ for required in "$REPO_DIR/skill/SKILL.md" "$REPO_DIR/scripts/reindex.py" "$REPO
     exit 1
   fi
 done
+if [ ! -f "$REPO_DIR/scripts/codex-prompt-submit.py" ]; then
+  echo "安装包缺少文件：$REPO_DIR/scripts/codex-prompt-submit.py" >&2
+  exit 1
+fi
 
 if [ "$OPENWIKI_ONLY" -eq 1 ]; then
   mkdir -p "$SKILL_DIR"
@@ -104,6 +108,7 @@ cp "$REPO_DIR/scripts/openwiki-context.py" "$RUNTIME/openwiki-context.py"
 cp "$REPO_DIR/scripts/migrate-openwiki.py" "$RUNTIME/migrate-openwiki.py"
 cp "$REPO_DIR/scripts/codex-session-start.sh" "$RUNTIME/codex-session-start.sh"
 cp "$REPO_DIR/scripts/codex-prompt-submit.sh" "$RUNTIME/codex-prompt-submit.sh"
+cp "$REPO_DIR/scripts/codex-prompt-submit.py" "$RUNTIME/codex-prompt-submit.py"
 cp "$REPO_DIR/scripts/codex-stop.sh" "$RUNTIME/codex-stop.sh"
 cp "$REPO_DIR/scripts/codex-sessions.py" "$RUNTIME/codex-sessions.py"
 cp "$REPO_DIR/scripts/codex-history-wiki.py" "$RUNTIME/codex-history-wiki.py"
@@ -173,12 +178,23 @@ if [ "$CLAUDE_HOOKS" -eq 1 ]; then
 fi
 
 if [ "$CODEX_HOOKS" -eq 1 ]; then
+  NATIVE_PROMPT_ARGS=()
+  # Windows OpenWiki lives on the native filesystem. Avoid WSL startup and
+  # cross-filesystem traversal on every interactive prompt when possible.
+  if [[ "$HOME_DIR" == /mnt/* ]] && [ "$OPENWIKI_ONLY" -eq 1 ] && \
+      command -v python.exe >/dev/null 2>&1 && \
+      python.exe -c 'import sys; sys.exit(sys.version_info < (3, 10))' >/dev/null 2>&1; then
+    NATIVE_PROMPT_ARGS=(
+      --native-python "$(wslpath -m "$(command -v python.exe)")"
+      --native-prompt-context "$(wslpath -m "$RUNTIME/codex-prompt-submit.py")"
+    )
+  fi
   python3 "$REPO_DIR/scripts/configure_codex_hooks.py" \
     --hooks "$HOME_DIR/.codex/hooks.json" \
     --session-start "$RUNTIME/codex-session-start.sh" \
     --prompt-context "$RUNTIME/codex-prompt-submit.sh" \
     --capture "$RUNTIME/codex-stop.sh" \
-    --command-prefix "$HOOK_COMMAND_PREFIX"
+    --command-prefix "$HOOK_COMMAND_PREFIX" "${NATIVE_PROMPT_ARGS[@]}"
 fi
 
 cat <<EOF

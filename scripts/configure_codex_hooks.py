@@ -8,6 +8,7 @@ import json
 import os
 import shlex
 import stat
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -25,6 +26,7 @@ def add_command_hook(
     *,
     timeout: int,
     status_message: str,
+    alternate_legacy_command: str | None = None,
 ) -> bool:
     hooks = settings.setdefault("hooks", {})
     if not isinstance(hooks, dict):
@@ -39,11 +41,16 @@ def add_command_hook(
         for item in entry.get("hooks", []):
             if not isinstance(item, dict) or item.get("type") != "command":
                 continue
-            if item.get("command") == hook_command:
-                return False
-            if legacy_command and item.get("command") == legacy_command:
+            current = item.get("command")
+            if current == hook_command or current in tuple(
+                value for value in (legacy_command, alternate_legacy_command) if value
+            ):
+                changed = current != hook_command
                 item["command"] = hook_command
-                return True
+                if not isinstance(item.get("timeout"), (int, float)) or item["timeout"] < timeout:
+                    item["timeout"] = timeout
+                    changed = True
+                return changed
 
     item = {
         "type": "command",
@@ -65,7 +72,11 @@ def main() -> None:
     parser.add_argument("--prompt-context", required=True, type=Path)
     parser.add_argument("--capture", required=True, type=Path)
     parser.add_argument("--command-prefix", default="/bin/bash")
+    parser.add_argument("--native-python")
+    parser.add_argument("--native-prompt-context")
     args = parser.parse_args()
+    if bool(args.native_python) != bool(args.native_prompt_context):
+        parser.error("--native-python and --native-prompt-context must be supplied together")
 
     path = args.hooks.expanduser()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,13 +113,19 @@ def main() -> None:
         status_message="Capturing lifeforce session...",
     ):
         changed.append("Stop")
+    shell_prompt = command(args.prompt_context, args.command_prefix)
+    native_prompt = (
+        subprocess.list2cmdline([args.native_python, "-X", "utf8", args.native_prompt_context])
+        if args.native_python else shell_prompt
+    )
     if add_command_hook(
         settings,
         "UserPromptSubmit",
-        command(args.prompt_context, args.command_prefix),
+        native_prompt,
         None,
         legacy_command=f"/bin/bash {shlex.quote(str(args.prompt_context))}",
-        timeout=5,
+        alternate_legacy_command=shell_prompt,
+        timeout=10,
         status_message="Finding reusable lifeforce context...",
     ):
         changed.append("UserPromptSubmit")
